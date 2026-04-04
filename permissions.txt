@@ -1,0 +1,1 @@
+drwxrwsr-x. 3 mephi-admin mephi-devs 4096 апр  3 08:54 /data/mephi-web

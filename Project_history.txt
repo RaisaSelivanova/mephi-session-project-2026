@@ -1,0 +1,141 @@
+# Задание 1.
+
+2 ip link show
+
+3 hostnamectl set-hostname mephi-2026.domain.local
+
+5 sudo nmcli con mod enp0s3 ipv4.method manual ipv4.addresses 192.168.1.100/24 ipv4.gateway 192.168.1.1 ipv4.dns 8.8.8.8
+7 sudo nmcli con up enp0s3
+
+8 ip addr show enp0s3
+9 ip route
+
+# При выполнении задания 1.1 и 1.2 я столкнулась с тем, что сеть 192.168.1.0/24, указанная в задании, не существовала в моей виртуальной # среде. Шлюз 192.168.1.1 был недоступен, а пинг до него не проходил.
+# Моя виртуальная среда (VirtualBox) по умолчанию использует сеть моего реального роутера. Сети 192.168.1.0/24 в ней не было.
+# Для выполнения задания я создала внутреннюю сеть intnet в VirtualBox, подключила к ней клиентскую ВМ через второй адаптер enp0s8 и создала с помощью nmcli подключение lab с IP 192.168.1.100/24, шлюзом 192.168.1.1 и DNS 8.8.8.8, а также отдельную ВМ-шлюз на Ubuntu с IP 192.168.1.1, настроив на нём NAT и маршрутизацию для доступа клиента в интернет.
+
+sudo nmcli con add type ethernet con-name lab ifname enp0s8 ip4 192.168.1.100/24 gw4 192.168.1.1
+sudo nmcli con mod lab ipv4.dns 8.8.8.8
+sudo nmcli con mod lab ipv4.method manual
+sudo nmcli con up lab
+
+# Проверка связи
+ping -c 4 192.168.1.1
+ping -c 4 8.8.8.8
+
+# Сохранение результата в файл 
+ping -c 4 8.8.8.8 > /tmp/network_check.txt
+ping -c 4 192.168.1.1 >> /tmp/network_check.txt
+
+# Задание 2
+
+# 2.1 Установка пакетов из репозиториев
+31  sudo dnf install -y nginx tcpdump libcap-ng-utils
+32  rpm -q nginx
+33  rpm -q libcap-ng-utils
+36  rpm -q tcpdump
+37  rpm -q nginx tcpdump libcap-ng-utils > /tmp/installed_packages.txt
+
+# 2.2 Скачивание и установка RPM-пакета
+45  sudo dnf download tcpdump --destdir=/tmp
+46  ls -la /tmp/tcpdump-*.rpm
+49  sudo rpm -ivh /tmp/tcpdump-4.99.5-1.red80.x86_64.rpm
+50  rpm -q tcpdump
+52  cp /tmp/tcpdump-4.99.5-1.red80.x86_64.rpm ~/
+
+# Задание 3
+
+# 3.1 Создание раздела и монтирование
+11  lsblk
+12  sudo fdisk /dev/sdb
+13  sudo mkfs.ext4 -L MEPHI_DATA /dev/sdb1
+14  sudo mkdir -p /data/mephi-web
+15  echo "LABEL=MEPHI_DATA /data/mephi-web ext4 defaults 0 0" | sudo tee -a /etc/fstab
+16  sudo mount /data/mephi-web
+19  df -h /data/mephi-web
+
+# Сохранение файлов для отчёта
+20  cat /etc/fstab > /tmp/fstab.txt
+23  lsblk > ~/lsblk_output.txt
+25  df -h /data/mephi-web >~/mount_output.txt
+26  sudo blkid /dev/sdb1 > ~/blkid_output.txt
+
+# 3.2 Запуск nginx и настройка автозапуска
+30  sudo systemctl start nginx
+31  sudo systemctl enable nginx
+38  sudo systemctl status nginx --no-pager
+
+# Сбор логов nginx
+39  sudo journalctl -u nginx --since "5 minutes ago" > /tmp/nginx_recent_logs.txt 
+42  cat /tmp/nginx_recent_logs.txt
+
+#эта команда выдала "no entries". Для того, чтобы в журнале появились логи, выполнила команды далее:
+
+43  sudo systemctl restart nginx
+44  sudo journalctl -u nginx --since "5 minutes ago" > /tmp/nginx_recent_logs.txt
+
+47  sudo groupadd mephi-devs
+
+# Задание 4
+
+# 4.1 Создание пользователя и группы, настройка прав
+47  sudo groupadd mephi-devs
+48  sudo useradd -m -G mephi-devs mephi-admin
+49  echo "mephi-admin:P@ssw0rd2026" | sudo chpasswd
+50  sudo chown -R mephi-admin:mephi-devs /data/mephi-web
+51  sudo chmod 2775 /data/mephi-web
+
+# настроим umask, чтобы участники группы mephi-devs могли не только читать, но и изменять новые файлы в директории
+
+52  echo 'if id -nG "$USER" 2>/dev/null | grep -q "mephi-devs"; then umask 002; fi' |sudo tee -a /etc/profile
+
+# 4.2 Мандатное управление доступом (MAC) и Capabilities bash
+
+62  sudo getenforce
+#результат данной команды - "Enforcing", поэтому сразу переходим к дальнейшим пунктам задания:
+
+63  sudo semanage fcontext -a -t httpd_sys_content_t "/data/mephi-web(/.*)?"
+64  sudo restorecon -R /data/mephi-web
+65  ls -Zd /data/mephi-web
+
+# Проверка SUID-бита tcpdump 
+66  ls -l /usr/sbin/tcpdump
+#с помощью данной команды выяснили, что SUID-бит не установлен
+
+# Настройка capabilities для tcpdump 
+68  sudo setcap cap_net_raw,cap_net_admin+ep /usr/sbin/tcpdump
+69  getcap /usr/sbin/tcpdump
+70  sudo -u mephi-admin tcpdump --help
+команда 70 отработала без ошибок, далее сохраняем файлы для отчета --
+
+71  sudo getenforce > ~/selinux_status.txt
+73  ls -Zd /data/mephi-web > ~/file_contexts.txt
+75  getcap /usr/sbin/tcpdump > ~/tcpdump_capabilities.txt
+
+# настроим nginx для работы с нестандартной директорией--
+# переименовываем стандартную директорию nginx в резервную копию
+76  sudo mv /usr/share/nginx/html /usr/share/nginx/html.bak
+
+# cоздаём символическую ссылку на нашу директорию /data/mephi-web
+# Теперь nginx будет отдавать файлы из /data/mephi-web
+77  sudo ln -s /data/mephi-web /usr/share/nginx/html
+79  sudo systemctl restart nginx
+
+# Задание 5
+
+# 5.1 Ограничение входа для root через PAM
+80  echo "root" | sudo tee /etc/security/denied_users
+81  sudo sed -i '1i auth required pam_listfile.so onerr=succeed item=user sense=deny file=/etc/security/denied_users' /etc/pam.d/system-auth
+82  sudo sed -i '1i auth required pam_listfile.so onerr=succeed item=user sense=deny file=/etc/security/denied_users' /etc/pam.d/sshd
+
+# 5.2.1 Создание web-страницы с номером студента
+93  sudo -u mephi-admin bash
+94  echo "Hello from Student: 371278" > /data/mephi-web/index.html
+
+# 5.2.2 Проверка доступности веб-сервера
+97  curl http://localhost
+98  curl http://192.168.1.100
+99  cat /data/mephi-web/index.html > ~/index.html
+100  curl -s http://localhost > ~/curl_output.txt
+101  curl -s http://192.168.1.100 >> ~/curl_output.txt
+
